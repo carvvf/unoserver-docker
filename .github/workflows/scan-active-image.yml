@@ -41,6 +41,10 @@ jobs:
       needs_rebuild: ${{ steps.summary.outputs.needs_rebuild }}
 
     steps:
+      # The build-commit check below compares the active image's commit with this one.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Resolve GHCR latest image and its build commit
         id: target
         env:
@@ -61,13 +65,15 @@ jobs:
           printf '%s' "${REGISTRY_PASSWORD}" | docker login ghcr.io --username "${REGISTRY_USERNAME}" --password-stdin
           if docker pull "${image_ref}"; then
             active_exists="true"
-            # Commit of this repository the active image was built from. A
-            # different commit (including an image published before this label
-            # existed) means Dockerfile.custom, the build context or the
-            # workflows may have changed, so the image is rebuilt even when the
-            # upstream version is unchanged.
+            # Commit of this repository the active image was built from. The image
+            # is rebuilt, even when the upstream version is unchanged, when a file
+            # the build can read differs between that commit and this one:
+            # Dockerfile.custom, the build context, scripts, tests or workflows. A
+            # commit that changes only documentation or the Renovate configuration
+            # leaves the image current. A missing label (an image published before
+            # it existed) or an unreachable commit rebuilds.
             active_revision="$(docker image inspect "${image_ref}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
-            if [ "${active_revision}" = "${GITHUB_SHA}" ]; then
+            if ! bash scripts/image_inputs_changed.sh "${active_revision}"; then
               repository_changed="false"
             fi
           else
@@ -126,10 +132,6 @@ jobs:
             echo "required=${required}"
             echo "reasons=${reason_text}"
           } >> "$GITHUB_OUTPUT"
-
-      - name: Checkout repository
-        if: steps.input_decision.outputs.required == 'false'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Decide rebuild from newer releases
         id: release_decision

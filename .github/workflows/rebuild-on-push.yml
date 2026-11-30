@@ -1,10 +1,12 @@
 name: Rebuild on custom push
 run-name: Rebuild for custom commit ${{ github.sha }}
 
-# Every push to custom publishes an image built from the pushed commit, also
-# when the upstream version is unchanged. The daily scan workflow is reused as
-# is: its repository revision check sees the new commit and runs the existing
-# build, Trivy, integration-test, publication and final scan gates.
+# Every push to custom that changes a file the build can read publishes an image
+# built from the pushed commit, also when the upstream version is unchanged. The
+# daily scan workflow is reused as is: its repository input check
+# (scripts/image_inputs_changed.sh) sees the change and runs the existing build,
+# Trivy, integration-test, publication and final scan gates. A push that changes
+# only documentation or the Renovate configuration rebuilds nothing.
 on:
   push:
     branches:

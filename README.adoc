@@ -32,15 +32,19 @@ Image rebuild triggers:
 * Every push to `custom` starts `rebuild-on-push.yml`, which runs the daily
   `scan-active-image.yml` workflow with the same gates: build, Trivy, integration test,
   publication, final scan of `latest`.
-* The daily run rebuilds when the active `latest` image was built from another commit of this
-  repository (its `org.opencontainers.image.revision` label differs from the `custom` head,
-  or is missing), when `latest` does not exist yet, when the active image lacks a release a
-  rebuild would take (a newer base image behind its tag, the newest unoserver release of
-  `UNOSERVER_MAJOR`, an Alpine package upgrade; see `scripts/versions/newer_versions.py`), or
-  when the active image has HIGH or CRITICAL findings. A check that cannot complete fails
-  the run. A commit-driven rebuild happens whether or not the upstream version
-  changed: the version stays `A.B.C` and only `N` in `A.B.C-custom.N` increases.
-  Documentation-only commits are included.
+* The daily run rebuilds when a file the build can read changed since the commit of this
+  repository the active `latest` image was built from (its
+  `org.opencontainers.image.revision` label; anything but documentation, agent instructions,
+  editor settings and the Renovate configuration, see `scripts/image_inputs_changed.sh`; a
+  missing label rebuilds), when `latest` does not exist yet, when the active image lacks a
+  release a rebuild would take (a newer base image behind its tag, the newest unoserver
+  release of `UNOSERVER_MAJOR`, an Alpine package upgrade; see
+  `scripts/versions/newer_versions.py`), or when the active image has HIGH or CRITICAL
+  findings. A check that cannot complete fails the run. A commit-driven rebuild happens
+  whether or not the upstream version changed: the version stays `A.B.C` and only `N` in
+  `A.B.C-custom.N` increases. A commit that changes only documentation, agent instructions,
+  editor settings or the Renovate configuration rebuilds nothing; tests and workflows count
+  as inputs, because a push to `custom` runs them only through a rebuild.
 * Daily, manual and push-triggered runs of `scan-active-image.yml` are serialized, so two of
   them never both rebuild the same commit: a run started while another is in progress waits,
   and GitHub keeps only the most recent waiting run. A waiting manual `force_rebuild`
