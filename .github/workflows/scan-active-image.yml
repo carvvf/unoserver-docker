@@ -303,7 +303,12 @@ jobs:
           echo "Trivy image: ${trivy_image}"
           echo "- Trivy scanner: ${trivy_image}" >> "$GITHUB_STEP_SUMMARY"
           docker pull "${trivy_image}"
-          docker run --rm \
+          # Trivy reads the published image from GHCR. The image is already published, so
+          # a transient GHCR failure (EOF, 5xx) is retried through build/retry.sh rather
+          # than failing the run after publication. Trivy writes its report only once a
+          # scan completes, so a failed attempt adds nothing to the report file, and the
+          # policy check rejects a report that is not one valid document.
+          sh build/retry.sh docker run --rm \
             -e TRIVY_DISABLE_TELEMETRY=true \
             -e TRIVY_SKIP_VERSION_CHECK=true \
             "${trivy_image}" \

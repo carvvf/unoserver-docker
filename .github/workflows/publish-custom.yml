@@ -386,18 +386,20 @@ jobs:
         run: |
           set -euo pipefail
 
-          docker buildx imagetools inspect "${RELEASE_IMAGE}"
-          docker buildx imagetools inspect "${LATEST_IMAGE}"
-          docker buildx imagetools inspect --raw "${RELEASE_IMAGE}" \
-            | jq -e '
-                [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
-                | length == 1
-              ' >/dev/null
-          docker buildx imagetools inspect --raw "${RELEASE_IMAGE}" \
-            | jq -e '
-                [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")]
-                | length == 1
-              ' >/dev/null
+          # The images are already published: a GHCR failure while reading them back (EOF,
+          # 5xx) is retried through build/retry.sh rather than failing the run after
+          # publication. The platform checks themselves are not retried.
+          sh build/retry.sh docker buildx imagetools inspect "${RELEASE_IMAGE}"
+          sh build/retry.sh docker buildx imagetools inspect "${LATEST_IMAGE}"
+          raw_index="$(sh build/retry.sh docker buildx imagetools inspect --raw "${RELEASE_IMAGE}")"
+          jq -e '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
+              | length == 1
+            ' >/dev/null <<<"${raw_index}"
+          jq -e '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")]
+              | length == 1
+            ' >/dev/null <<<"${raw_index}"
 
       - name: Remove candidate archives
         if: always()
