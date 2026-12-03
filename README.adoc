@@ -60,6 +60,16 @@ briefly unreachable therefore no longer fails the build or the check at once; a 
 that outlasts every attempt still fails it. The Dockerfile mounts the script for the
 command only, so it is not part of the image.
 
+Registry retries: the daily run pulls the active `latest` image through
+`scripts/pull_active_image.sh`. Only the registry's answer that `latest` does not exist
+starts a bootstrap publication; any other pull failure (GHCR unavailable: EOF, 5xx
+answers) is retried up to five times with pauses of 30, 60, 90 and 120 seconds and then
+fails the run, rather than rebuilding an image that exists. The promotion runs `skopeo
+login` and both `skopeo copy` commands through `build/retry.sh` with pauses of 60, 120,
+180 and 240 seconds, on top of skopeo's own `--retry-times`, whose pauses last only
+seconds. A repeated copy pushes the same manifests again and skips the blobs already
+uploaded.
+
 Pull request checks: every pull request to `custom` starts `pull-request.yml`, which runs
 `build-custom.yml`: build and Trivy scan of both platforms under the publication
 vulnerability policy, and the `linux/amd64` integration tests. It also validates

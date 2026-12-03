@@ -45,6 +45,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Check the active image pull
+        run: python3 -m unittest discover -s scripts -p test_pull_active_image.py
+
       - name: Resolve GHCR latest image and its build commit
         id: target
         env:
@@ -63,8 +66,26 @@ jobs:
           repository_changed="true"
 
           printf '%s' "${REGISTRY_PASSWORD}" | docker login ghcr.io --username "${REGISTRY_USERNAME}" --password-stdin
-          if docker pull "${image_ref}"; then
-            active_exists="true"
+
+          # Only the registry's answer that latest does not exist starts a bootstrap
+          # publication. Any other pull failure (GHCR unavailable: EOF, 5xx) is retried
+          # and, if it lasts, fails the run: taking it for a missing image would rebuild
+          # an image that exists (2026-12-02).
+          pull_status=0
+          bash scripts/pull_active_image.sh "${image_ref}" || pull_status=$?
+          case "${pull_status}" in
+            0) active_exists="true" ;;
+            2)
+              echo "Active image does not exist: ${image_ref}" >&2
+              echo "Treating this as a bootstrap publication." >&2
+              ;;
+            *)
+              echo "::error title=Active image unreadable::Cannot read ${image_ref} from GHCR; the run stops instead of treating it as missing. Run it again once GHCR is available."
+              exit 1
+              ;;
+          esac
+
+          if [ "${active_exists}" = "true" ]; then
             # Commit of this repository the active image was built from. The image
             # is rebuilt, even when the upstream version is unchanged, when a file
             # the build can read differs between that commit and this one:
@@ -76,9 +97,6 @@ jobs:
             if ! bash scripts/image_inputs_changed.sh "${active_revision}"; then
               repository_changed="false"
             fi
-          else
-            echo "Active image is unavailable: ${image_ref}" >&2
-            echo "Treating this as a bootstrap publication; preflight will fail if GHCR is inaccessible." >&2
           fi
 
           {
