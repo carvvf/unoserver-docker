@@ -3,8 +3,14 @@
 Run from the repository root: python3 -m unittest scripts.versions.test_newer_versions
 """
 
+import io
 import json
+import os
+import tempfile
 import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest.mock import patch
 
 from scripts.versions.newer_versions import (
     CheckError,
@@ -13,6 +19,7 @@ from scripts.versions.newer_versions import (
     parse_base_image,
     parse_pip_report,
     parse_unoserver_requirement,
+    platform_layers,
     stale_base_platforms,
 )
 
@@ -60,6 +67,62 @@ class BaseLayersTest(unittest.TestCase):
     def test_image_without_platforms_is_an_error(self):
         with self.assertRaises(CheckError):
             stale_base_platforms(self.BASE, {})
+
+
+class RegistryReadRetryTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.count = self.root / "count"
+        docker = self.root / "docker"
+        docker.write_text('''#!/bin/sh
+count=$(cat "${COUNT_FILE}" 2>/dev/null || echo 0)
+count=$((count + 1))
+echo "${count}" > "${COUNT_FILE}"
+if [ "${count}" -le "${FAIL_TIMES}" ]; then
+  echo 'ERROR: ghcr.io/carvvf/unoserver-docker:latest: not found' >&2
+  exit 1
+fi
+printf '%s\\n' "${IMAGE_JSON}"
+''')
+        docker.chmod(0o775)
+        environment = patch.dict(os.environ, {
+            "PATH": str(self.root) + os.pathsep + os.environ.get("PATH", ""),
+            "COUNT_FILE": str(self.count),
+            "FAIL_TIMES": "1",
+            "IMAGE_JSON": json.dumps({"linux/amd64": {"rootfs": {"diff_ids": ["a1"]}},
+                                      "linux/arm64": {"rootfs": {"diff_ids": ["b1"]}}}),
+            "RETRY_DELAY": "0",
+            "RETRY_ATTEMPTS": "3",
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_transient_not_found_does_not_skip_the_multi_platform_check(self):
+        with redirect_stderr(io.StringIO()) as stderr:
+            layers = platform_layers("ghcr.io/carvvf/unoserver-docker:latest")
+        self.assertEqual(layers, {"linux/amd64": ["a1"], "linux/arm64": ["b1"]})
+        self.assertEqual(self.count.read_text().strip(), "2")
+        self.assertIn("attempt 1 of 3", stderr.getvalue())
+
+    def test_base_image_metadata_reads_use_the_same_retry_policy(self):
+        with redirect_stderr(io.StringIO()):
+            layers = platform_layers("eclipse-temurin:27-jre-alpine-3.24")
+        self.assertEqual(set(layers), {"linux/amd64", "linux/arm64"})
+        self.assertEqual(self.count.read_text().strip(), "2")
+
+    def test_exhausted_registry_reads_fail_instead_of_returning_layers(self):
+        with patch.dict(os.environ, {"FAIL_TIMES": "99"}):
+            with self.assertRaisesRegex(CheckError, "failed 3 times"):
+                platform_layers("ghcr.io/carvvf/unoserver-docker:latest")
+        self.assertEqual(self.count.read_text().strip(), "3")
+
+    def test_invalid_metadata_is_not_retried_or_accepted(self):
+        with patch.dict(os.environ, {"FAIL_TIMES": "0", "IMAGE_JSON": "invalid"}):
+            with self.assertRaisesRegex(CheckError, "Unreadable image configuration"):
+                platform_layers("ghcr.io/carvvf/unoserver-docker:latest")
+        self.assertEqual(self.count.read_text().strip(), "1")
 
 
 class PipReportTest(unittest.TestCase):

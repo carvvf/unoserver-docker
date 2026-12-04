@@ -69,6 +69,11 @@ login` and both `skopeo copy` commands through `build/retry.sh` with pauses of 6
 180 and 240 seconds, on top of skopeo's own `--retry-times`, whose pauses last only
 seconds. A repeated copy pushes the same manifests again and skips the blobs already
 uploaded.
+The newer-release check also reads the base and published image configurations for
+both platforms through `build/retry.sh`. `docker buildx imagetools inspect` reads the
+registry even after a successful local pull; these reads therefore need their own
+retries. Invalid configuration data still fails the check, and exhausted retries do
+not start a bootstrap publication or treat the image as current.
 The manifest check after the promotion and the final Trivy scan of the published
 image read GHCR through `build/retry.sh` as well, with pauses of 30, 60, 90 and 120
 seconds, so a GHCR failure right after publication no longer fails a run whose image

@@ -27,7 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Mounted into the image to retry its index update while a mirror is mid-sync.
+# Shared by registry metadata reads and the index update mounted into the image.
 RETRY_HELPER = Path(__file__).resolve().parents[2] / "build" / "retry.sh"
 APK_UPGRADABLE = re.compile(
     r"^(?P<new>\S+) \S+ \{[^}]*\} \([^)]*\) \[upgradable from: (?P<old>\S+)\]$"
@@ -111,11 +111,18 @@ def run(*command: str) -> str:
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
         raise CheckError(f"{' '.join(command[:4])} ... failed ({result.returncode}): {detail}")
+    if result.stderr:
+        print(result.stderr, file=sys.stderr, end="")
     return result.stdout
 
 
 def platform_layers(image_ref: str) -> dict[str, list[str]]:
-    output = run("docker", "buildx", "imagetools", "inspect", image_ref, "--format", "{{json .Image}}")
+    # imagetools reads every platform from the registry even after a local pull.
+    # Retry that read through the shared helper; malformed metadata still fails below.
+    output = run(
+        "sh", str(RETRY_HELPER), "docker", "buildx", "imagetools", "inspect",
+        image_ref, "--format", "{{json .Image}}",
+    )
     try:
         configs = json.loads(output)
         if "rootfs" in configs:  # a single-platform image
