@@ -6,7 +6,7 @@ set -euo pipefail
 # results and needs a review before TRIVY_LINE moves. Patch releases on the line carry
 # backported fixes (0.76.1 ships Go 1.27.3 for CVE-2026-111943) and are taken as soon
 # as they are published. CI and scan-image.sh resolve the scanner here.
-TRIVY_LINE="0.76"
+TRIVY_LINE="0.77"
 TRIVY_FLOOR="0.76.1"
 TAGS_URL="https://hub.docker.com/v2/repositories/aquasec/trivy/tags?page_size=100&name=${TRIVY_LINE}."
 
