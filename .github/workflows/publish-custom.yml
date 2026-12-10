@@ -39,8 +39,8 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Check vulnerability report policy
-        run: python3 -m unittest scripts.trivy.test_report_policy
+      - name: Check vulnerability policy and catalog resolver
+        run: python3 -m unittest scripts.trivy.test_report_policy scripts.trivy.test_resolver
 
       - name: Check the package index retry helper
         run: python3 -m unittest discover -s scripts/build -p test_retry.py
