@@ -1,8 +1,8 @@
 name: Pull request checks
 run-name: Checks for pull request ${{ github.event.pull_request.number }}
 
-# Builds and scans the image of every pull request to custom for both platforms and runs the
-# amd64 integration tests, through build-custom.yml, which applies the vulnerability policy
+# Builds and scans the linux/amd64 image of every pull request to custom and runs its
+# integration tests, through build-custom.yml, which applies the vulnerability policy
 # of publication and never publishes. It also validates renovate.json5 with the Renovate
 # release renovate.yml runs, so a pull request that moves that release shows whether the
 # configuration needs a migration. The reviewer sees the result before merging; nothing is

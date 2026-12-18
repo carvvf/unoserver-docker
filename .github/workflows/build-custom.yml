@@ -23,12 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        platform:
-          - linux/amd64
-          - linux/arm64
+    # The image is published for linux/amd64 only. linux/arm64, inherited from upstream, was
+    # dropped: its Alpine mirror can lag behind x86_64 for days and its candidate then fails
+    # the vulnerability policy, which also held back fixes for linux/amd64 (2026-12-17).
+    env:
+      PLATFORM: linux/amd64
 
     steps:
       - name: Checkout repository
@@ -40,9 +39,6 @@ jobs:
       - name: Check the package index retry helper
         run: python3 -m unittest discover -s scripts/build -p test_retry.py
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -52,7 +48,7 @@ jobs:
           if [ -z "${tag_suffix}" ]; then
             tag_suffix="${GITHUB_SHA}"
           fi
-          platform_tag="${{ matrix.platform }}"
+          platform_tag="${PLATFORM}"
           platform_tag="${platform_tag//\//-}"
           echo "PLATFORM_TAG=${platform_tag}" >> "$GITHUB_ENV"
           echo "IMAGE_REF=local/unoserver-custom:${platform_tag}-${tag_suffix}" >> "$GITHUB_ENV"
@@ -62,7 +58,7 @@ jobs:
         with:
           context: .
           file: ./Dockerfile.custom
-          platforms: ${{ matrix.platform }}
+          platforms: ${{ env.PLATFORM }}
           load: true
           push: false
           pull: true
@@ -102,19 +98,17 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: trivy-candidate-${{ matrix.platform == 'linux/amd64' && 'amd64' || 'arm64' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: trivy-candidate-amd64-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/trivy-report-candidate.json
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Install pytest (amd64 integration run)
-        if: matrix.platform == 'linux/amd64'
+      - name: Install pytest
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install pytest
 
-      - name: Start container for pytest integration test (amd64)
-        if: matrix.platform == 'linux/amd64'
+      - name: Start container for pytest integration test
         run: |
           set -euo pipefail
           docker run -d \
@@ -122,8 +116,7 @@ jobs:
             -p 2003:2003 \
             "${IMAGE_REF}"
 
-      - name: Wait for XML-RPC endpoint readiness (amd64)
-        if: matrix.platform == 'linux/amd64'
+      - name: Wait for XML-RPC endpoint readiness
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -149,8 +142,7 @@ jobs:
           sys.exit(1)
           PY
 
-      - name: Run fixture conversion pytest (amd64)
-        if: matrix.platform == 'linux/amd64'
+      - name: Run fixture conversion pytest
         env:
           CONTAINER_NAME: unoserver-docker-local
           CONTAINER_PORT: '2003'
@@ -158,14 +150,13 @@ jobs:
         run: |
           python3 -m pytest -q tests/pytest_office_fixtures_to_pdf.py
 
-      - name: Test that a hung conversion restarts the service (amd64)
-        if: matrix.platform == 'linux/amd64'
+      - name: Test that a hung conversion restarts the service
         run: tests/test-conversion-timeout.sh
 
-      - name: Show container logs on failure (amd64)
-        if: failure() && matrix.platform == 'linux/amd64'
+      - name: Show container logs on failure
+        if: failure()
         run: docker logs --tail 200 unoserver-docker-local || true
 
-      - name: Cleanup integration container (amd64)
-        if: always() && matrix.platform == 'linux/amd64'
+      - name: Cleanup integration container
+        if: always()
         run: docker rm -f unoserver-docker-local || true

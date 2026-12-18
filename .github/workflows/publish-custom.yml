@@ -151,13 +151,12 @@ jobs:
       OCI_ARCHIVE_TAG: ${{ needs.preflight.outputs.version }}
       OCI_ARCHIVE: /tmp/unoserver-custom-${{ github.run_id }}-${{ github.sha }}.oci.tar
       AMD64_IMAGE_ARCHIVE: /tmp/unoserver-custom-${{ github.run_id }}-${{ github.sha }}-amd64.docker.tar
-      ARM64_IMAGE_ARCHIVE: /tmp/unoserver-custom-${{ github.run_id }}-${{ github.sha }}-arm64.docker.tar
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Free disk space for OCI and per-platform archives
+      - name: Free disk space for the OCI and amd64 archives
         run: |
           set -euo pipefail
 
@@ -175,18 +174,19 @@ jobs:
           echo "Disk usage after cleanup"
           df -h
 
-      - name: Set up QEMU for multi-arch builds
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Build one multi-architecture candidate for validation and promotion
+      # The image is published for linux/amd64 only. linux/arm64, inherited from upstream, was
+      # dropped: its Alpine mirror can lag behind x86_64 for days and its candidate then fails
+      # the vulnerability policy, which also held back fixes for linux/amd64 (2026-12-17).
+      # The OCI archive is still an index: the amd64 manifest and its provenance attestation.
+      - name: Build one linux/amd64 candidate for validation and promotion
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile.custom
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           push: false
           pull: true
           no-cache: true
@@ -196,7 +196,7 @@ jobs:
           tags: ${{ env.OCI_IMAGE_REF }}
           outputs: type=oci,dest=${{ env.OCI_ARCHIVE }},name=${{ env.OCI_IMAGE_REF }}
 
-      - name: Export both OCI candidate platforms for Trivy
+      - name: Export the amd64 OCI candidate for Trivy
         run: |
           set -euo pipefail
 
@@ -225,9 +225,8 @@ jobs:
           }
 
           export_platform amd64 "${AMD64_IMAGE_ARCHIVE}"
-          export_platform arm64 "${ARM64_IMAGE_ARCHIVE}"
 
-      - name: Scan both candidate platform archives with Trivy
+      - name: Scan the amd64 candidate archive with Trivy
         env:
           TRIVY_CACHE_DIR: /tmp/trivy-cache
         run: |
@@ -263,11 +262,10 @@ jobs:
           }
 
           scan_archive "${AMD64_IMAGE_ARCHIVE}" amd64
-          scan_archive "${ARM64_IMAGE_ARCHIVE}" arm64
 
           python3 scripts/trivy/report_policy.py \
-            /tmp/trivy-report-candidate-amd64.json /tmp/trivy-report-candidate-arm64.json \
-            --context "Candidate image architectures"
+            /tmp/trivy-report-candidate-amd64.json \
+            --context "Candidate image"
 
       - name: Upload candidate Trivy reports
         if: always()
@@ -347,9 +345,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          # The multi-architecture OCI archive was scanned and tested above.
-          # Copy its complete index, including both platform manifests, instead
-          # of rebuilding the release tags.
+          # The OCI archive was scanned and tested above. Copy its complete index,
+          # the linux/amd64 manifest and its attestation, instead of rebuilding the
+          # release tags.
           #
           # GHCR can be unavailable for minutes (503, EOF, connections closed during an
           # upload; 2026-12-02), far longer than the few seconds skopeo's --retry-times
@@ -382,7 +380,7 @@ jobs:
                 "docker://${RELEASE_IMAGE}" "docker://${LATEST_IMAGE}"
             '
 
-      - name: Verify the promoted multi-architecture manifest
+      - name: Verify the promoted linux/amd64 manifest
         run: |
           set -euo pipefail
 
@@ -396,8 +394,10 @@ jobs:
               [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
               | length == 1
             ' >/dev/null <<<"${raw_index}"
+          # Only linux/amd64 is published: a second runnable platform means the build
+          # platforms changed without this check and the vulnerability scan above.
           jq -e '
-              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")]
+              [.manifests[] | select(.platform.os != "unknown")]
               | length == 1
             ' >/dev/null <<<"${raw_index}"
 
@@ -406,8 +406,7 @@ jobs:
         run: |
           sudo rm -f \
             "${OCI_ARCHIVE}" \
-            "${AMD64_IMAGE_ARCHIVE}" \
-            "${ARM64_IMAGE_ARCHIVE}"
+            "${AMD64_IMAGE_ARCHIVE}"
 
       - name: Publish summary
         run: |

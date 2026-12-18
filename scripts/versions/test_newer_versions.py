@@ -112,6 +112,26 @@ printf '%s\\n' "${IMAGE_JSON}"
         self.assertEqual(set(layers), {"linux/amd64", "linux/arm64"})
         self.assertEqual(self.count.read_text().strip(), "2")
 
+    def test_single_platform_image_is_keyed_by_its_platform(self):
+        # imagetools prints one configuration, not a map, for an amd64-only index.
+        single = {"os": "linux", "architecture": "amd64", "rootfs": {"diff_ids": ["a1", "x"]}}
+        with patch.dict(os.environ, {"FAIL_TIMES": "0", "IMAGE_JSON": json.dumps(single)}):
+            layers = platform_layers("ghcr.io/carvvf/unoserver-docker:latest")
+        self.assertEqual(layers, {"linux/amd64": ["a1", "x"]})
+
+    def test_single_platform_image_is_checked_against_a_multi_platform_base(self):
+        base = {"linux/amd64": ["a1"], "linux/arm64": ["b1"]}
+        self.assertEqual(stale_base_platforms(base, {"linux/amd64": ["a1", "x"]}), [])
+        self.assertEqual(stale_base_platforms(base, {"linux/amd64": ["old", "x"]}), ["linux/amd64"])
+
+    def test_single_platform_configuration_without_architecture_is_rejected(self):
+        broken = {"os": "linux", "rootfs": {"diff_ids": ["a1"]}}
+        with (
+            patch.dict(os.environ, {"FAIL_TIMES": "0", "IMAGE_JSON": json.dumps(broken)}),
+            self.assertRaisesRegex(CheckError, "Unreadable image configuration"),
+        ):
+            platform_layers("ghcr.io/carvvf/unoserver-docker:latest")
+
     def test_exhausted_registry_reads_fail_instead_of_returning_layers(self):
         with patch.dict(os.environ, {"FAIL_TIMES": "99"}):
             with self.assertRaisesRegex(CheckError, "failed 3 times"):
