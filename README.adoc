@@ -18,14 +18,15 @@ Published images carry their release in the `org.opencontainers.image.version` l
 `org.opencontainers.image.revision`. Images published before these labels were added carry
 neither: their release is only the tag that points at their digest.
 
-The fork is designed and validated primarily for `linux/amd64`.
+The fork builds, scans, tests and publishes `linux/amd64` only.
 
-`linux/arm64` support is kept for upstream compatibility and multi-arch publishing continuity.
-
-Workflow verification steps are architecture-aware:
-
-* Build and image scanning run for both `linux/amd64` and `linux/arm64`
-* Integration validation with `pytest` runs only on `linux/amd64`
+`linux/arm64`, inherited from upstream, is no longer built. Its Alpine mirror can lag
+behind x86_64 for days; the arm64 candidate then failed the vulnerability policy and
+blocked the publication of fixes already available for `linux/amd64`. Tags published
+before this change keep their `linux/arm64` manifest. `Dockerfile.custom` has nothing
+architecture-specific: restoring arm64 means adding it back to the `platforms` of
+`build-custom.yml` and `publish-custom.yml`, with its export, Trivy scan and manifest
+check.
 
 Image rebuild triggers:
 
@@ -69,8 +70,8 @@ login` and both `skopeo copy` commands through `build/retry.sh` with pauses of 6
 180 and 240 seconds, on top of skopeo's own `--retry-times`, whose pauses last only
 seconds. A repeated copy pushes the same manifests again and skips the blobs already
 uploaded.
-The newer-release check also reads the base and published image configurations for
-both platforms through `build/retry.sh`. `docker buildx imagetools inspect` reads the
+The newer-release check also reads the base and published image configurations, per
+platform, through `build/retry.sh`. `docker buildx imagetools inspect` reads the
 registry even after a successful local pull; these reads therefore need their own
 retries. Invalid configuration data still fails the check, and exhausted retries do
 not start a bootstrap publication or treat the image as current.
@@ -81,8 +82,8 @@ is already published. Trivy writes its report only once a scan completes, and th
 policy check rejects a report that is not one valid document.
 
 Pull request checks: every pull request to `custom` starts `pull-request.yml`, which runs
-`build-custom.yml`: build and Trivy scan of both platforms under the publication
-vulnerability policy, and the `linux/amd64` integration tests. It also validates
+`build-custom.yml`: build and Trivy scan of the `linux/amd64` image under the publication
+vulnerability policy, and its integration tests. It also validates
 `renovate.json5` with `renovate-config-validator --strict` and the Renovate release
 `renovate.yml` runs, so a pull request moving that release fails when the configuration
 needs a migration. It publishes nothing; review its result before merging.
@@ -98,8 +99,9 @@ days. It keeps:
 * the ten newest `-custom.N` rebuilds, whatever their age, for rollback
 * every version updated in the last 60 days
 * the platform and attestation manifests of every kept tag. Each tag names an OCI index, and
-  GHCR lists its `linux/amd64`, `linux/arm64` and attestation manifests as separate untagged
-  versions; deleting them would make the kept tag unpullable.
+  GHCR lists its platform manifests (`linux/amd64`, and `linux/arm64` for tags published
+  before arm64 was dropped) and attestation manifests as separate untagged versions;
+  deleting them would make the kept tag unpullable.
 
 The workflow reads every page of the listings and fails without deleting anything if it
 cannot read a kept tag's index. Review its decisions with
