@@ -12,9 +12,9 @@ commit. Each check asks the same source the rebuild would use:
 3. Alpine packages: apk lists the upgrades inside the image after refreshing its index,
    a refresh build/retry.sh retries while a mirror is mid-sync.
 
-Checks 2 and 3 run the image on the runner's platform; the arm64 image is built from the
-same releases. Prints one reason per line and exits 0, also when nothing is newer. Any check
-that cannot complete exits non-zero: an unknown state never passes as "up to date".
+Checks 2 and 3 run the image on the runner's platform, linux/amd64, the only platform the
+image is published for. Prints one reason per line and exits 0, also when nothing is newer.
+Any check that cannot complete exits non-zero: an unknown state never passes as "up to date".
 
 usage: newer_versions.py IMAGE_REF [DOCKERFILE]
 """
@@ -125,8 +125,14 @@ def platform_layers(image_ref: str) -> dict[str, list[str]]:
     )
     try:
         configs = json.loads(output)
-        if "rootfs" in configs:  # a single-platform image
-            raise CheckError(f"{image_ref} is not a multi-platform index.")
+        if "rootfs" in configs:
+            # One platform: imagetools prints that platform's configuration instead of a map
+            # keyed by platform, also for an index whose only other entry is an attestation.
+            # The published image is linux/amd64 only; the base image keeps several platforms.
+            platform = "/".join(
+                part for part in (configs["os"], configs["architecture"], configs.get("variant")) if part
+            )
+            return {platform: configs["rootfs"]["diff_ids"]}
         return {platform: config["rootfs"]["diff_ids"] for platform, config in configs.items()}
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise CheckError(f"Unreadable image configuration of {image_ref}: {error}") from error
